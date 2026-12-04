@@ -24,7 +24,9 @@ function human(code, url, text) {
   return `Ошибка WB ${code} (${host}): ${text}`;
 }
 
-export async function request(method, url, token, body, { retries = 3, progress = null, fetchImpl = globalThis.fetch } = {}) {
+export async function request(method, url, token, body, {
+  retries = 3, progress = null, fetchImpl = globalThis.fetch, noContent = null,
+} = {}) {
   for (let attempt = 0; attempt <= retries; attempt++) {
     let resp;
     try {
@@ -37,6 +39,7 @@ export async function request(method, url, token, body, { retries = 3, progress 
       if (attempt < retries) { await sleep(3000); continue; }
       throw new WBError(`Нет связи с ${url.split("/")[2]}: ${e.message || e}. Проверьте интернет.`);
     }
+    if (resp.status === 204) return noContent;
     const text = await resp.text();
     if (resp.ok) return text ? JSON.parse(text) : null;
     if (resp.status === 429 && attempt < retries) {
@@ -56,7 +59,7 @@ export async function request(method, url, token, body, { retries = 3, progress 
 
 /** Все карточки продавца, постранично по 100. subjectIds — только эти предметы. */
 export async function fetchCards(token, {
-  progress = () => {}, subjectIds = null, pause = 750, fetchImpl = globalThis.fetch,
+  progress = () => {}, subjectIds = null, pause = 750, fetchImpl = globalThis.fetch, retries = 3,
 } = {}) {
   const cards = [], seen = new Set(), seenCursors = new Set();
   const limit = 100;
@@ -65,7 +68,7 @@ export async function fetchCards(token, {
   if (subjectIds && subjectIds.length) filter.objectIDs = subjectIds.map(Number);
   for (;;) {
     const res = (await request("POST", CONTENT + "/content/v2/get/cards/list", token,
-      { settings: { cursor, filter } }, { progress, fetchImpl })) || {};
+      { settings: { cursor, filter } }, { progress, fetchImpl, retries })) || {};
     const batch = res.cards;
     if (!Array.isArray(batch)) throw new WBError("WB вернул каталог в неожиданном формате (нет списка карточек).");
     for (const c of batch) {
@@ -126,6 +129,7 @@ export async function sellerName(token) {
 
 const RECOMMENDATIONS = CONTENT + "/api/content/v1/recommendations";
 export const MAX_RECOMMENDATIONS = 20;
+export const MAX_RECOMMENDATION_BATCH = 5000;
 
 async function recommendationRequest(action, token, body, options) {
   try {
@@ -144,10 +148,17 @@ async function recommendationRequest(action, token, body, options) {
 
 export async function fetchRecommendations(token, nmId, options) {
   const res = await recommendationRequest("list", token, { search: String(nmId), limit: MAX_RECOMMENDATIONS }, options);
+  return recommendationIds(recommendationRows(res).find(row => row?.nmId === nmId));
+}
+
+function recommendationRows(res) {
   if (!res || (!Array.isArray(res.data) && res.data !== null)) {
     throw new WBError("WB вернул список рекомендаций в неожиданном формате.");
   }
-  const item = res.data?.find(row => row?.nmId === nmId);
+  return res.data || [];
+}
+
+function recommendationIds(item) {
   const ids = item?.recomNms;
   if (ids == null && !item?.recomCount) return [];
   if (!Array.isArray(ids) || ids.some(id => !Number.isSafeInteger(id) || id <= 0)
@@ -157,15 +168,49 @@ export async function fetchRecommendations(token, nmId, options) {
   return [...new Set(ids)];
 }
 
+export async function fetchRecommendationLists(token, ids, { pageDelay = 600, ...options } = {}) {
+  if (!ids.length) return new Map();
+  if (ids.length === 1) return new Map([[ids[0], await fetchRecommendations(token, ids[0], options)]]);
+
+  const pending = new Set(ids);
+  const lists = new Map();
+  const cursors = new Set();
+  let next = 0;
+  for (;;) {
+    const res = await recommendationRequest("list", token, { limit: MAX_RECOMMENDATION_BATCH, next }, options);
+    for (const row of recommendationRows(res)) {
+      if (pending.delete(row?.nmId)) lists.set(row.nmId, recommendationIds(row));
+    }
+    if (!pending.size || res.next === 0) break;
+    if (!Number.isSafeInteger(res.next) || res.next <= 0 || cursors.has(res.next)) {
+      throw new WBError("WB не указал следующую страницу рекомендаций. Повторите загрузку.");
+    }
+    next = res.next;
+    cursors.add(next);
+    if (pageDelay) await sleep(pageDelay);
+  }
+  for (const id of pending) lists.set(id, []);
+  return lists;
+}
+
 export async function replaceRecommendations(token, nmId, ids, options) {
-  const recommendations = ids.map((recomNm, i) => ({ recomNm, sort: i + 1 }));
-  const res = await recommendationRequest("set", token, {
-    recList: [{ nmId, recommendations }], replace: true,
-  }, { ...options, retries: 0 });
-  const errors = res?.errors?.map(error => [error.recomNm, error.message].filter(Boolean).join(" — ")) || [];
+  const res = await replaceRecommendationLists(token, [{ nmId, ids }], options);
+  const errors = res?.errors?.map(recommendationError) || [];
   if (res?.isError || errors.length) {
     throw new WBError(errors.filter(Boolean).join(" · ") || "WB сообщил об ошибке при обновлении рекомендаций.");
   }
+}
+
+export const recommendationError = error => [error.recomNm, error.message].filter(Boolean).join(" — ");
+
+export async function replaceRecommendationLists(token, lists, options) {
+  const res = await recommendationRequest("set", token, {
+    recList: lists.map(({ nmId, ids }) => ({
+      nmId, recommendations: ids.map((recomNm, i) => ({ recomNm, sort: i + 1 })),
+    })),
+    replace: true,
+  }, { ...options, retries: 0 });
+  return res;
 }
 
 // ---------- остатки ----------
@@ -209,6 +254,45 @@ export async function fetchStocks(token, stockType = "", {
   return out;
 }
 
+// Остатки для автоподбора WB обновляет в этих отчётах каждые 30 минут.
+export async function fetchWarehouseStocks(token, stockType, ids, {
+  progress = () => {}, pause = 21000, ...options
+} = {}) {
+  const warehouses = [];
+  if (stockType !== "mp") warehouses.push("wb-warehouses");
+  if (stockType !== "wb") warehouses.push("seller-warehouses");
+  const quantities = {};
+  const batchSize = 1000;
+  const limit = 250000;
+  const reports = await Promise.allSettled(warehouses.map(async warehouse => {
+    const url = `${ANALYTICS}/api/analytics/v1/stocks-report/${warehouse}`;
+    for (let first = 0; first < ids.length; first += batchSize) {
+      const nmIds = ids.slice(first, first + batchSize);
+      const requested = new Set(nmIds);
+      const pages = new Set();
+      for (let offset = 0; ; offset += limit) {
+        if (first || offset) await sleep(pause);
+        const res = await request("POST", url, token, { nmIds, limit, offset }, {
+          ...options, progress, noContent: { data: { items: [] } },
+        });
+        const items = res?.data?.items;
+        if (!Array.isArray(items)) throw new WBError("WB вернул остатки в неожиданном формате (нет data.items).");
+        for (const row of items) {
+          if (!requested.has(row?.nmId) || !Number.isSafeInteger(row.quantity) || row.quantity < 0) {
+            throw new WBError("WB вернул некорректные данные об остатках на складах.");
+          }
+          quantities[row.nmId] = (quantities[row.nmId] || 0) + row.quantity;
+        }
+        if (items.length < limit) break;
+        checkReportPage(pages, items.map(row => `${row.nmId}:${row.chrtId}:${row.warehouseId}`), "остатков");
+      }
+    }
+  }));
+  const failure = reports.find(report => report.status === "rejected");
+  if (failure) throw failure.reason;
+  return quantities;
+}
+
 // ---------- заказы ----------
 
 export const MAX_ORDER_DAYS = 365;
@@ -220,6 +304,12 @@ const moscowDate = new Intl.DateTimeFormat("sv-SE", {
 function dateValue(date) {
   const value = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date) : NaN;
   return Number.isFinite(value) && new Date(value).toISOString().slice(0, 10) === date ? value : NaN;
+}
+
+function checkReportPage(pages, ids, report) {
+  const key = ids.join(",");
+  if (pages.has(key)) throw new WBError(`WB повторил страницу ${report}. Повторите загрузку.`);
+  pages.add(key);
 }
 
 /** Границы и число календарных дней, включая обе даты. */
@@ -245,22 +335,27 @@ export function orderPeriod(selection = { days: 30 }, now = new Date()) {
 
 /** Заказанные единицы по артикулу WB за выбранный период, по всем моделям продаж. */
 export async function fetchOrders(token, {
-  period, progress = () => {}, pause = 21000, now = new Date(), fetchImpl = globalThis.fetch,
+  period, progress = () => {}, pause = 21000, now = new Date(), fetchImpl = globalThis.fetch, retries = 3, strict = false,
 } = {}) {
   const { start, end, days } = orderPeriod(period, now);
   const limit = 1000;
   const counts = {};
+  const pages = new Set();
   for (let offset = 0; ; offset += limit) {
     const body = {
       selectedPeriod: { start, end }, skipDeletedNm: true,
       orderBy: { field: "orderCount", mode: "desc" }, limit, offset,
     };
-    const res = await request("POST", ANALYTICS + "/api/analytics/v3/sales-funnel/products", token, body, { progress, fetchImpl });
+    const res = await request("POST", ANALYTICS + "/api/analytics/v3/sales-funnel/products", token, body, { progress, fetchImpl, retries });
     const products = res?.data?.products;
     if (!Array.isArray(products)) throw new WBError("WB вернул заказы в неожиданном формате (нет data.products).");
+    if (strict && products.length) checkReportPage(pages, products.map(item => item?.product?.nmId), "заказов");
     for (const item of products) {
-      const nmId = item.product?.nmId;
-      const count = item.statistic?.selected?.orderCount;
+      const nmId = item?.product?.nmId;
+      const count = item?.statistic?.selected?.orderCount;
+      if (strict && (!Number.isSafeInteger(nmId) || nmId <= 0 || !Number.isSafeInteger(count) || count < 0)) {
+        throw new WBError("WB вернул некорректное количество в отчёте о заказах.");
+      }
       if (nmId != null && Number.isSafeInteger(count) && count >= 0) counts[nmId] = count;
     }
     if (products.length < limit) break;

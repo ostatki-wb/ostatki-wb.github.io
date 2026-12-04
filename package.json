@@ -2,10 +2,11 @@
   "name": "ostatki-wb-site",
   "private": true,
   "type": "module",
-  "description": "Остатки WB — сайт. Работает целиком в браузере, данные и токены хранятся у каждого пользователя.",
+  "description": "Остатки WB — отчёты, карточки и ручное или плановое управление рекомендациями.",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "serve": "python3 -m http.server 8790"
+    "serve": "node server/index.js --static",
+    "start": "node server/index.js"
   },
   "devDependencies": {
     "exceljs": "4.4.0"

@@ -134,6 +134,45 @@ function cellValue(cell) {
   return v;
 }
 
+export async function parseArticleColumn(data, ExcelJS) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(data);
+  const rows = [];
+  wb.worksheets[0]?.eachRow(row => rows.push(row));
+  if (!rows.length) throw new Error("В Excel нет артикулов.");
+
+  const headers = [];
+  rows[0].eachCell((cell, column) => {
+    if (String(cellValue(cell)).trim().toLowerCase() === "артикул") headers.push(column);
+  });
+  if (headers.length > 1) throw new Error("В первой строке должна быть одна колонка «Артикул».");
+
+  const columns = new Set();
+  if (!headers.length) {
+    for (const row of rows) row.eachCell((cell, column) => {
+      if (cell.value != null && String(cell.value).trim()) columns.add(column);
+    });
+    if (columns.size > 1) throw new Error("Подпишите нужную колонку «Артикул» в первой строке.");
+  }
+
+  const column = headers[0] ?? [...columns][0];
+  const articles = [];
+  if (column) {
+    for (const row of rows.slice(headers.length ? 1 : 0)) {
+      const cell = row.getCell(column);
+      if (cell.value == null) continue;
+      const value = cell.result ?? cellValue(cell);
+      if (typeof value !== "string" && !Number.isSafeInteger(value)) {
+        throw new Error(`Проверьте артикул в ячейке ${cell.address}.`);
+      }
+      const article = String(value).trim();
+      if (article) articles.push(article);
+    }
+  }
+  if (!articles.length) throw new Error("В Excel нет артикулов.");
+  return articles;
+}
+
 /** Excel: одна колонка — одна карточка. Сверху (необязательно) название, ниже артикулы.
  *  Подходит и файл отчёта об остатках: служебные ячейки, количества и «Название» пропускаются. */
 export async function parseXlsx(data, known, ExcelJS) {

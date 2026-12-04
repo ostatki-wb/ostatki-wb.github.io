@@ -13,7 +13,8 @@ export const SOURCES = {
 export const STOCK_TYPE = { all: "", wb: "wb", mp: "mp" };
 
 // категории (предметы), у которых в отчётах добавляется колонка «Название»
-export const NAMED_SUBJECTS = new Set(["алмазная мозаика", "картины по номерам", "наборы для вышивания"]);
+const DIAMOND_MOSAIC = "алмазная мозаика";
+export const NAMED_SUBJECTS = new Set([DIAMOND_MOSAIC, "картины по номерам", "наборы для вышивания"]);
 
 // В JavaScript \b не понимает кириллицу — границы слова задаём явно.
 const B = "(?<![\\p{L}\\p{N}_])";   // начало слова
@@ -112,6 +113,19 @@ function compareRows(sortBy) {
     }
     return (b.qty - a.qty) || cmp(a.article, b.article);
   };
+}
+
+export function rankRecommendationCandidates(cards, stocks, orders) {
+  const ranked = [];
+  for (const card of cards) {
+    const row = stockRow(card, stocks, orders, false);
+    if (!(row.qty > 0) || !Number.isFinite(row.ordersPerDay)) continue;
+    const group = Number.isSafeInteger(card.imtID) && card.imtID > 0 ? `imt:${card.imtID}` : `nm:${card.nmID}`;
+    const mosaic = String(card.subjectName || "").trim().toLowerCase() === DIAMOND_MOSAIC;
+    ranked.push({ ...row, group, mosaic });
+  }
+  const compare = compareRows("orders");
+  return ranked.sort((a, b) => Number(a.mosaic) - Number(b.mosaic) || compare(a, b) || a.nmID - b.nmID);
 }
 
 export function build(cache, subject, tags, source, includeZero, sortBy = "stock") {

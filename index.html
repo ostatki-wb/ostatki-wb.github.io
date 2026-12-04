@@ -30,7 +30,7 @@
   <div id="welcome" class="panel" style="display:none">
     <h2>Добро пожаловать</h2>
     <p>Здесь можно смотреть остатки товаров на Wildberries, выгружать их в Excel, объединять карточки и управлять рекомендациями.</p>
-    <p class="muted">Всё работает прямо в этом браузере: токен и данные хранятся только у вас и отправляются только в WB.</p>
+    <p class="muted">Токен хранится в браузере. При включении расписания копия токена сохраняется на сервере для фоновых запусков.</p>
     <button class="primary" id="welcomeAdd">Добавить магазин</button>
   </div>
 
@@ -164,10 +164,78 @@ PWA0063"></textarea>
             <label class="recommendation-field" for="recommendationMain">Основной артикул
               <input id="recommendationMain" type="text" autocomplete="off" spellcheck="false" placeholder="Артикул продавца или WB" aria-describedby="recommendationLookupMessage">
             </label>
-            <button id="recommendationOpen" type="submit" class="primary" disabled>Загрузить рекомендации</button>
+            <button id="recommendationOpen" type="submit" class="primary" disabled>Добавить и открыть</button>
+            <button id="recommendationMainImport" type="button" aria-describedby="recommendationExcelHint">Загрузить основные из Excel…</button>
+            <input id="recommendationMainFile" type="file" accept=".xlsx" hidden>
           </fieldset>
+          <p id="recommendationExcelHint" class="muted recommendation-message">Формат Excel для обоих списков — колонка «Артикул», один товар на строку.</p>
           <p id="recommendationLookupMessage" class="recommendation-message" role="status"></p>
         </form>
+      </div>
+      <div id="recommendationWork" class="panel" hidden>
+        <h2>Основные артикулы</h2>
+        <fieldset id="recommendationWorkFields" class="recommendation-controls">
+          <div class="row recommendation-heading">
+            <label class="recommendation-selection"><input id="recommendationSelectAll" type="checkbox"> Выбрать все</label>
+            <span id="recommendationSelectionCount" class="muted" role="status"></span>
+            <span class="sp"></span>
+            <button id="recommendationBatchAuto" type="button" disabled>Подобрать автоматически</button>
+            <button id="recommendationBatchImport" type="button" disabled>Рекомендации из Excel для выбранных…</button>
+          </div>
+          <ul id="recommendationWorkList" class="recommendation-list recommendation-scroll" aria-label="Основные артикулы"></ul>
+        </fieldset>
+      </div>
+      <p id="recommendationBatchMessage" class="recommendation-message" role="status"></p>
+      <section id="recommendationSchedule" class="panel" aria-labelledby="recommendationScheduleTitle">
+        <div class="row recommendation-heading">
+          <h2 id="recommendationScheduleTitle">Расписание автоподбора</h2>
+          <strong id="recommendationScheduleStatus" role="status">Проверяю состояние расписания…</strong>
+        </div>
+        <dl id="recommendationScheduleTimes" class="schedule-times" hidden>
+          <div><dt>Последний запуск</dt><dd id="recommendationScheduleLast">—</dd></div>
+          <div><dt>Следующий запуск</dt><dd id="recommendationScheduleNext">—</dd></div>
+        </dl>
+        <p id="recommendationScheduleSaved" class="recommendation-message muted"></p>
+        <p id="recommendationScheduleResult" class="recommendation-message" role="status"></p>
+        <div id="recommendationSchedulePending" class="schedule-pending" hidden>
+          <p>Подходящих товаров в наличии нет. Очистить блок у этих карточек?</p>
+          <p id="recommendationSchedulePendingCards" class="muted"></p>
+          <button type="button" id="recommendationScheduleClear">Проверить и очистить</button>
+        </div>
+        <form id="recommendationScheduleForm">
+          <fieldset id="recommendationScheduleFields" class="recommendation-controls schedule-fields" hidden>
+            <div class="row">
+              <label class="recommendation-field">Частота
+                <select id="recommendationScheduleHours" aria-describedby="recommendationScheduleHint">
+                  <option value="1">Каждый час</option>
+                  <option value="12">Каждые 12 часов</option>
+                  <option value="24" selected>Каждые 24 часа</option>
+                  <option value="168">Раз в неделю</option>
+                </select>
+              </label>
+              <button type="submit" class="primary" id="recommendationScheduleSave" disabled>Включить расписание</button>
+              <button type="button" class="ghost" id="recommendationScheduleDisable" hidden>Выключить</button>
+            </div>
+            <p id="recommendationScheduleHint" class="muted recommendation-message"></p>
+            <p class="muted recommendation-message">Сервер будет использовать токен магазина, даже если браузер закрыт.</p>
+          </fieldset>
+          <p id="recommendationScheduleMessage" class="recommendation-message" role="status"></p>
+        </form>
+      </section>
+      <input id="recommendationBatchFile" type="file" accept=".xlsx" hidden>
+      <div id="recommendationPreview" class="panel" hidden>
+        <h2 id="recommendationPreviewTitle" tabindex="-1">Замена рекомендаций из Excel</h2>
+        <p id="recommendationPreviewSummary" class="recommendation-message" role="status"></p>
+        <p id="recommendationPreviewArticles" class="recommendation-message muted"></p>
+        <ul id="recommendationPreviewList" class="recommendation-list recommendation-scroll" aria-label="Что изменится на карточках"></ul>
+        <p id="recommendationPreviewMessage" class="recommendation-message" role="status"></p>
+        <fieldset id="recommendationPreviewFields" class="recommendation-controls row">
+          <label id="recommendationClearEmptyLabel" class="recommendation-selection" hidden>
+            <input id="recommendationClearEmpty" type="checkbox"> Очистить блок у карточек без подходящих товаров в наличии
+          </label>
+          <button id="recommendationPreviewClose" type="button" class="ghost">Отмена</button>
+          <button id="recommendationPreviewApply" type="button" class="primary">Заменить рекомендации в WB</button>
+        </fieldset>
       </div>
       <div id="recommendationEditor" class="panel" hidden>
         <div class="row recommendation-heading">
@@ -183,12 +251,15 @@ PWA0063"></textarea>
         <form id="recommendationEdit">
           <fieldset id="recommendationEditFields" class="recommendation-controls">
             <ul id="recommendationList" class="recommendation-list" aria-label="Рекомендации и остатки"></ul>
-            <label class="recommendation-field" for="recommendationText">Добавить артикулы
+            <label class="recommendation-field" for="recommendationText">Артикулы рекомендаций
               <textarea id="recommendationText" spellcheck="false" aria-describedby="recommendationTextHint recommendationEditMessage" placeholder="CN0139, CN0138, 123456789"></textarea>
             </label>
             <p id="recommendationTextHint" class="muted recommendation-message">Вставьте артикулы продавца или WB. Подойдут пробелы, запятые или новые строки.</p>
             <div class="row recommendation-actions">
-              <button type="submit" id="recommendationCheck" disabled>Проверить</button>
+              <button type="button" id="recommendationSingleAuto">Подобрать автоматически</button>
+              <button type="button" id="recommendationSingleImport">Заменить из Excel…</button>
+              <button type="submit" id="recommendationCheck" disabled>Добавить к списку</button>
+              <button type="submit" id="recommendationReplace" disabled>Заменить весь список</button>
               <button type="button" id="recommendationApply" class="primary" aria-describedby="recommendationPending" disabled>Применить</button>
             </div>
             <p id="recommendationPending" class="muted recommendation-message"></p>
@@ -232,7 +303,7 @@ PWA0063"></textarea>
       <button class="ghost" id="cancelShop" style="display:none">Отмена</button>
       <button class="primary" id="saveShop">Добавить</button>
     </div>
-    <p class="muted privacy">Токены и данные хранятся только в этом браузере на этом компьютере и отправляются только в WB. Если за компьютером работает несколько человек под одной учётной записью, они увидят магазины друг друга.</p>
+    <p class="muted privacy">Магазины хранятся в этом браузере. Если включить расписание, сервер сохранит копию токена для запросов к WB.</p>
   </div>
 </div>
 <script>

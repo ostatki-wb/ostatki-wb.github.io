@@ -1,4 +1,4 @@
-// Интерфейс сайта «Остатки WB». Всё выполняется в браузере пользователя.
+// Интерфейс сайта «Остатки WB».
 import * as W from "./wb.js";
 import * as R from "./report.js";
 import * as C from "./cards.js";
@@ -99,8 +99,9 @@ function renderShopList() {
   $$("#shopList [data-edit]").forEach(b => b.onclick = () => startEdit(b.dataset.edit));
   $$("#shopList [data-del]").forEach(b => b.onclick = async () => {
     const s = st.shops.find(x => x.id === b.dataset.del);
-    if (!confirm(`Удалить магазин «${s.name}» из этого браузера?\n\nТокен, загруженные данные и история откатов этого магазина будут удалены. В самом WB ничего не изменится.`)) return;
+    if (!confirm(`Удалить магазин «${s.name}» из этого браузера?\n\nБудут удалены локальный токен, загруженные данные и история откатов. Если расписание включено, выключите его в разделе «Рекомендации» перед удалением магазина.`)) return;
     await S.deleteShopData(s.id);
+    delete st.ui[`recommendations:${s.id}`];
     st.shops = st.shops.filter(x => x.id !== s.id);
     if (st.current === s.id) st.current = st.shops[0] ? st.shops[0].id : null;
     save();
@@ -611,6 +612,7 @@ function showTab(t) {
     document.getElementById(button.getAttribute("aria-controls")).hidden = !active;
   });
   ui("tab", t);
+  if (t === "recommendations") recommendations.refreshSchedule();
 }
 
 async function renderAll() {
@@ -681,7 +683,10 @@ function wire() {
   $("#snapFile").onchange = async () => { const f = $("#snapFile").files[0]; $("#snapFile").value = ""; if (f) await rollbackFromFile(f); };
 }
 
-const recommendations = createRecommendations({ shop, cache: () => cache, isBusy: () => busy, setBusy, esc });
+const recommendations = createRecommendations({
+  shop, cache: () => cache, isBusy: () => busy, setBusy, esc, orderSelection, orderDatesLabel,
+  workList: value => ui(`recommendations:${shop().id}`, value),
+});
 wire();
 showTab(ui("tab") || "stocks");
 if (st.current && !shop()) st.current = st.shops[0] ? st.shops[0].id : null;
