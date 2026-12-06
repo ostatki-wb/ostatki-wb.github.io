@@ -177,6 +177,7 @@ PWA0063"></textarea>
         <fieldset id="recommendationWorkFields" class="recommendation-controls">
           <div class="row recommendation-heading">
             <label class="recommendation-selection"><input id="recommendationSelectAll" type="checkbox"> Выбрать все</label>
+            <button id="recommendationRemoveAll" class="ghost" type="button" aria-controls="recommendationWorkList">Убрать все</button>
             <span id="recommendationSelectionCount" class="muted" role="status"></span>
             <span class="sp"></span>
             <button id="recommendationBatchAuto" type="button" disabled>Подобрать автоматически</button>
@@ -186,6 +187,29 @@ PWA0063"></textarea>
         </fieldset>
       </div>
       <p id="recommendationBatchMessage" class="recommendation-message" role="status"></p>
+      <section class="panel" aria-labelledby="recommendationFavoritesTitle">
+        <div class="row recommendation-heading">
+          <h2 id="recommendationFavoritesTitle">Избранные рекомендации</h2>
+          <span id="recommendationFavoriteCount" class="muted"></span>
+        </div>
+        <form id="recommendationFavorites">
+          <fieldset id="recommendationFavoriteFields" class="recommendation-controls">
+            <div class="row recommendation-favorite-controls">
+              <label class="recommendation-field" for="recommendationFavoriteInput">Артикул в избранное
+                <input id="recommendationFavoriteInput" type="text" autocomplete="off" spellcheck="false" placeholder="Код продавца или WB" aria-describedby="recommendationFavoriteMessage">
+              </label>
+              <button id="recommendationFavoriteAdd" type="submit" disabled>Добавить в избранное</button>
+            </div>
+            <p class="muted recommendation-message">Избранные добавляются первыми при каждой записи рекомендаций, даже при нулевом остатке.</p>
+            <ul id="recommendationFavoriteList" class="recommendation-list recommendation-scroll" aria-label="Избранные рекомендации" hidden></ul>
+            <div class="row recommendation-actions">
+              <p id="recommendationFavoriteHint" class="muted recommendation-message"></p>
+              <button id="recommendationFavoriteApply" type="button" aria-describedby="recommendationFavoriteHint" disabled>Применить к выбранным</button>
+            </div>
+          </fieldset>
+          <p id="recommendationFavoriteMessage" class="recommendation-message" role="status"></p>
+        </form>
+      </section>
       <section id="recommendationSchedule" class="panel" aria-labelledby="recommendationScheduleTitle">
         <div class="row recommendation-heading">
           <h2 id="recommendationScheduleTitle">Расписание автоподбора</h2>

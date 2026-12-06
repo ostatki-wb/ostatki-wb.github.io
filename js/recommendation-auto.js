@@ -4,11 +4,11 @@ import { rankRecommendationCandidates, STOCK_TYPE } from "./report.js";
 import * as W from "./wb.js";
 
 export async function refreshAutomaticRecommendations(token, input, options = {}) {
-  const { mains, catalog, orders, source } = input;
+  const { mains, catalog, orders, source, favorites } = input;
   options.progress?.("Загружаю актуальные остатки из WB…");
   const quantities = await W.fetchWarehouseStocks(token, STOCK_TYPE[source], [...catalog.byNm.keys()], options);
   const ranked = rankRecommendationCandidates(catalog.byNm.values(), quantities, orders);
-  const { drafts, empty, skipped } = pickRecommendations(mains, catalog.byNm, ranked);
+  const { drafts, empty, skipped } = pickRecommendations(mains, catalog.byNm, ranked, favorites);
   const withoutOrders = [...catalog.byNm.keys()].filter(id => quantities[id] > 0 && !Object.hasOwn(orders.counts, id));
   const clearable = empty.filter(({ main }) => {
     if (!withoutOrders.some(id => id !== main.nmID)) return true;
@@ -18,12 +18,12 @@ export async function refreshAutomaticRecommendations(token, input, options = {}
   return { drafts, empty: clearable, skipped };
 }
 
-export async function loadAutomaticRecommendations(token, mains, { period, source }, options = {}) {
+export async function loadAutomaticRecommendations(token, mains, { period, source, favorites = [] }, options = {}) {
   options.progress?.("Загружаю каталог магазина из WB…");
   const catalog = index(await W.fetchCards(token, options));
   options.progress?.("Загружаю заказы для подбора…");
   const orders = await W.fetchOrders(token, { ...options, period, strict: true });
-  const input = { mains, catalog, orders, source };
+  const input = { mains, catalog, orders, source, favorites };
   return { ...await refreshAutomaticRecommendations(token, input, options), input };
 }
 

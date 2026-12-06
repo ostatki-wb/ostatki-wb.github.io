@@ -2,7 +2,7 @@ import * as W from "./wb.js";
 import { find, index } from "./cards.js";
 import { SOURCES, STOCK_TYPE } from "./report.js";
 import { parseArticleColumn } from "./excel.js";
-import { planReplacement, sameRecommendations as same, saveRecommendationBatch } from "./recommendation-batch.js";
+import { planFavoriteApplication, planReplacement, sameRecommendations as same, saveRecommendationBatch, withFavorites } from "./recommendation-batch.js";
 import { loadAutomaticRecommendations, planAutomaticReview, recheckAutomaticReview } from "./recommendation-auto.js";
 import { createRecommendationSchedule } from "./recommendation-schedule.js";
 
@@ -31,15 +31,17 @@ export function checkAdditions(text, mainId, draft, catalog) {
 }
 
 export async function saveRecommendations(token, mainId, base, draft, {
-  replaceWhole = false, verifyDelays = [0, 1500, 3500], ...options
+  replaceWhole = false, favorites = [], verifyDelays = [0, 1500, 3500], ...options
 } = {}) {
+  const includeFavorites = ids => favorites.some(id => id !== mainId) ? withFavorites(mainId, ids, favorites) : ids;
+  draft = includeFavorites(draft);
   const read = () => W.fetchRecommendations(token, mainId, options);
   const before = await read();
   if (!same(before, base)) {
     if (replaceWhole) return { actual: before, draft, changedOnWB: true };
     const retained = before.filter(id => !base.includes(id) || draft.includes(id));
     const added = draft.filter(id => !base.includes(id));
-    return { actual: before, draft: [...new Set([...retained, ...added])], changedOnWB: true };
+    return { actual: before, draft: includeFavorites([...new Set([...retained, ...added])]), changedOnWB: true };
   }
 
   let writeError;
@@ -67,29 +69,36 @@ export async function saveRecommendations(token, mainId, base, draft, {
   return { actual, draft, confirmed, error };
 }
 
-export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workList, orderSelection, orderDatesLabel }) {
+export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workList, favoritesList, orderSelection, orderDatesLabel }) {
   const el = id => document.getElementById(id);
   const mainInput = el("recommendationMain");
   const text = el("recommendationText");
   const list = el("recommendationList");
   const editor = el("recommendationEditor");
   const open = el("recommendationOpen");
+  const mainImport = el("recommendationMainImport");
   const check = el("recommendationCheck");
   const replace = el("recommendationReplace");
   const apply = el("recommendationApply");
   const workItems = el("recommendationWorkList");
   const selectAll = el("recommendationSelectAll");
+  const removeAll = el("recommendationRemoveAll");
   const batchAuto = el("recommendationBatchAuto");
   const singleAuto = el("recommendationSingleAuto");
   const batchImport = el("recommendationBatchImport");
   const singleImport = el("recommendationSingleImport");
   const batchFile = el("recommendationBatchFile");
+  const favoriteInput = el("recommendationFavoriteInput");
+  const favoriteAdd = el("recommendationFavoriteAdd");
+  const favoriteApply = el("recommendationFavoriteApply");
+  const favoriteItems = el("recommendationFavoriteList");
   const previewApply = el("recommendationPreviewApply");
   const clearEmpty = el("recommendationClearEmpty");
   const source = () => shop()?.source || "all";
   const stocks = () => cache()?.stocks?.[source()];
   const working = new Map();
   const selected = new Set();
+  let favorites = [];
   let current = null;
   let batch = null;
   let fileTargets = [];
@@ -114,18 +123,23 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
   const lookupMessage = (value, error) => message("recommendationLookupMessage", value, error);
   const editMessage = (value, error) => message("recommendationEditMessage", value, error);
   const batchMessage = (value, error) => message("recommendationBatchMessage", value, error);
+  const favoriteMessage = (value, error) => message("recommendationFavoriteMessage", value, error);
   const previewMessage = (value, error) => message("recommendationPreviewMessage", value, error);
-  const hasDraft = () => current && (current.replaceWhole || !same(current.base, current.draft));
-  const pendingEdit = () => hasDraft() || !!text.value.trim();
+  const draftWithFavorites = () => favorites.some(id => id !== current.main.nmID)
+    ? withFavorites(current.main.nmID, current.draft, favorites) : current.draft;
+  const hasDraft = () => current && (current.replaceWhole || !same(current.base, draftWithFavorites()));
+  const pendingEdit = () => !!text.value.trim() || (current && (current.replaceWhole || !same(current.base, current.draft)));
   const editorItems = () => {
-    const { base, draft, replaceWhole } = current;
-    return [...new Set(replaceWhole ? [...draft, ...base] : [...base, ...draft])];
+    const { base, replaceWhole } = current;
+    const draft = draftWithFavorites();
+    return [...new Set(replaceWhole || favorites.length ? [...draft, ...base] : [...base, ...draft])];
   };
   const articleLabel = card => card.vendorCode || `WB ${card.nmID}`;
   const selectedMains = () => [...selected].map(id => working.get(id));
   const schedule = createRecommendationSchedule({
     shop, isBusy, selectedMains, orderSelection, orderDatesLabel,
     label: id => articleLabel(working.get(id) || catalog().byNm.get(id) || { nmID: id }),
+    favoriteIds: () => favorites, onFavorites: setFavorites,
   });
   const selectedPlan = () => batch?.plan.filter(row =>
     !batch.automatic || row.draft.length || clearEmpty.checked) || [];
@@ -135,16 +149,47 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
     el("recommendationLookupFields").disabled = busy || !shop();
     el("recommendationEditFields").disabled = busy;
     el("recommendationWorkFields").disabled = busy;
+    el("recommendationFavoriteFields").disabled = busy || !shop();
     el("recommendationPreviewFields").disabled = busy;
     open.disabled = !mainInput.value.trim();
     check.disabled = replace.disabled = !text.value.trim();
-    apply.disabled = !hasDraft() || !!text.value.trim() || current.draft.length > W.MAX_RECOMMENDATIONS;
+    apply.disabled = !hasDraft() || !!text.value.trim() || draftWithFavorites().length > W.MAX_RECOMMENDATIONS;
     batchAuto.disabled = batchImport.disabled = !selected.size;
+    favoriteAdd.disabled = !favoriteInput.value.trim();
+    favoriteApply.disabled = !favorites.length || !selected.size;
+    el("recommendationFavoriteHint").textContent = selected.size
+      ? "Обновляет рекомендации, уже записанные в WB."
+      : "Отметьте основные артикулы, чтобы обновить их рекомендации в WB.";
     previewApply.disabled = !selectedPlan().length || !!batch?.results;
     schedule.render();
     selectAll.checked = !!working.size && selected.size === working.size;
     selectAll.indeterminate = !!selected.size && !selectAll.checked;
     el("recommendationSelectionCount").textContent = `Выбрано ${selected.size} из ${working.size}`;
+  }
+
+  function renderFavorites() {
+    const { byNm } = catalog();
+    favoriteItems.hidden = !favorites.length;
+    el("recommendationFavoriteCount").textContent = `${favorites.length} из ${W.MAX_RECOMMENDATIONS}`;
+    favoriteItems.innerHTML = favorites.map(id => {
+      const card = byNm.get(id);
+      const label = esc(articleLabel(card || { nmID: id }));
+      return `<li class="recommendation-work-item recommendation-favorite-item">
+        <span><strong>${label}</strong>${card?.title ? ` <span class="muted">${esc(card.title)}</span>` : ""}</span>
+        <button type="button" class="ghost" data-favorite-remove="${id}" aria-label="Убрать ${label} из избранного">Убрать</button>
+      </li>`;
+    }).join("");
+  }
+
+  function setFavorites(ids) {
+    if (same(favorites, ids)) return;
+    favorites = ids;
+    favoritesList(ids);
+    if (batch && !batch.results) {
+      clearPreview();
+      favoriteMessage("Избранное изменилось. Сформируйте предпросмотр заново.");
+    }
+    render();
   }
 
   function renderWorking() {
@@ -180,33 +225,36 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
     el("recommendationPreview").hidden = !batch;
     sync();
     if (!batch) return;
-    const { plan, excelCards, file, automatic, periodLabel, results, skipped = [] } = batch;
-    const sourceLabel = automatic ? "Автоподбор" : file;
+    const { plan, excelCards, file, automatic, favoritesOnly, periodLabel, results, skipped = [] } = batch;
+    const sourceLabel = automatic ? "Автоподбор" : favoritesOnly ? "Избранные" : file;
     const confirmed = results?.filter(row => row.confirmed).length;
     const empty = automatic ? plan.filter(row => !row.draft.length).length : 0;
     const summary = results
       ? `${sourceLabel} · WB подтвердил ${confirmed} из ${results.length}`
       : `${sourceLabel} · карточек для полной замены — ${selectedPlan().length}`;
-    el("recommendationPreviewTitle").textContent = automatic ? "Подбор рекомендаций по заказам" : "Замена рекомендаций из Excel";
+    el("recommendationPreviewTitle").textContent = automatic ? "Подбор рекомендаций по заказам" :
+      favoritesOnly ? "Применение избранных рекомендаций" : "Замена рекомендаций из Excel";
     el("recommendationPreviewSummary").textContent = summary + (skipped.length ? ` · пропущено ${skipped.length}` : "");
     el("recommendationPreviewArticles").textContent = automatic
       ? `Заказы за ${periodLabel}. Подбираются товары в наличии.`
-      : `Рекомендации из файла — ${excelCards.map(articleLabel).join(", ")}`;
+      : favoritesOnly ? "Избранные займут первые места в текущих списках." :
+        `Рекомендации из файла — ${excelCards.map(articleLabel).join(", ")}`;
     previewApply.hidden = !!results;
     el("recommendationClearEmptyLabel").hidden = !empty || !!results;
     el("recommendationPreviewClose").textContent = results ? "Закрыть" : "Отмена";
     el("recommendationPreviewList").setAttribute("aria-label", results ? "Результат по карточкам" : "Что изменится на карточках");
     const commonIds = new Set(excelCards?.map(card => card.nmID));
+    const cards = automatic?.catalog.byNm || catalog().byNm;
     const rows = (results || plan).map(row => {
       const { main, base, draft } = row;
       const status = results
         ? (row.confirmed ? "Заменено и проверено в WB" : row.error)
         : `Было ${base.length} → станет ${draft.length}${commonIds.has(main.nmID) ? " · сам товар исключён" : ""}`;
-      if (automatic && !results) {
+      if (!results && (automatic || favorites.length)) {
         if (!draft.length) return `<li class="recommendation-preview-item">
-          <strong>${esc(articleLabel(main))}</strong><span>Нет подходящих товаров в наличии · сейчас ${base.length}</span>
+          <strong>${esc(articleLabel(main))}</strong><span>${automatic ? "Нет подходящих товаров в наличии" : "Итоговый список пуст"} · сейчас ${base.length}</span>
         </li>`;
-        const articles = draft.map(id => `<li>${esc(articleLabel(automatic.catalog.byNm.get(id)))}</li>`).join("");
+        const articles = draft.map(id => `<li>${esc(articleLabel(cards.get(id) || { nmID: id }))}</li>`).join("");
         return `<li class="recommendation-preview-item">
           <details${plan.length === 1 ? " open" : ""}>
             <summary><strong>${esc(articleLabel(main))}</strong> · ${esc(status)}</summary>
@@ -241,7 +289,7 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
   function explainPending() {
     let hint = "";
     if (text.value.trim()) hint = "Выберите, как использовать введённые артикулы.";
-    else if (current?.draft.length > W.MAX_RECOMMENDATIONS) hint = `Оставьте до ${W.MAX_RECOMMENDATIONS} товаров перед применением.`;
+    else if (current && draftWithFavorites().length > W.MAX_RECOMMENDATIONS) hint = `Оставьте до ${W.MAX_RECOMMENDATIONS} товаров перед применением.`;
     else if (current?.replaceWhole) hint = "После применения весь список будет записан заново в указанном порядке.";
     el("recommendationPending").textContent = hint;
   }
@@ -249,8 +297,10 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
   function render() {
     editor.hidden = !current;
     sync();
+    renderFavorites();
     if (!current) return;
-    const { main, base, draft } = current;
+    const { main, base } = current;
+    const draft = draftWithFavorites();
     const cards = catalog().byNm;
     el("recommendationProduct").textContent = [main.vendorCode, `WB ${main.nmID}`, main.title].filter(Boolean).join(" · ");
     const added = draft.filter(id => !base.includes(id)).length;
@@ -273,17 +323,20 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
       const pendingRemoval = !draft.includes(id);
       const label = pendingRemoval ? "Вернуть" : "Убрать";
       const change = pendingRemoval ? "Будет убран" : (!base.includes(id) ? "Будет добавлен" : "");
+      const action = favorites.includes(id) && id !== main.nmID
+        ? `<span class="recommendation-change">Избранное</span>`
+        : `<button type="button" class="ghost" data-recommendation="${id}" aria-label="${label} ${esc(article)}">${label}</button>`;
       return `<li class="recommendation-item">
         <div class="recommendation-article"><strong>${esc(article)}</strong>${detail ? `<div class="muted">${esc(detail)}</div>` : ""}${change ? `<span class="recommendation-change">${change}</span>` : ""}</div>
         <span class="recommendation-quantity${count === 0 ? " zero" : ""}">${count == null ? "Нет данных" : `${esc(count)} шт.`}</span>
-        <button type="button" class="ghost" data-recommendation="${id}" aria-label="${label} ${esc(article)}">${label}</button>
+        ${action}
       </li>`;
     }).join("");
     explainPending();
   }
 
   async function loadStocks() {
-    const ids = [...new Set([...current.base, ...current.draft])].filter(id => stockFor(id) == null);
+    const ids = editorItems().filter(id => stockFor(id) == null);
     const status = "recommendationStockMessage";
     message(status);
     if (!ids.length) return;
@@ -354,7 +407,7 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
   };
 
   const mainFile = el("recommendationMainFile");
-  el("recommendationMainImport").onclick = () => mainFile.click();
+  mainImport.onclick = () => mainFile.click();
   mainFile.onchange = () => {
     const file = mainFile.files[0];
     mainFile.value = "";
@@ -372,6 +425,19 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
     if (selectAll.checked) for (const id of working.keys()) selected.add(id);
     clearPreview();
     renderWorking();
+  };
+
+  removeAll.onclick = () => {
+    if (isBusy() || !working.size) return;
+    working.clear();
+    selected.clear();
+    fileTargets = [];
+    workList([]);
+    clearPreview();
+    batchMessage();
+    renderWorking();
+    lookupMessage("Рабочий список очищен.");
+    mainImport.focus();
   };
 
   workItems.onchange = event => {
@@ -400,6 +466,63 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
     }
   };
 
+  el("recommendationFavorites").onsubmit = event => {
+    event.preventDefault();
+    const article = favoriteInput.value.trim();
+    if (!article) return;
+    run(favoriteMessage, async () => {
+      await schedule.refresh(true);
+      let card = findArticle(article, catalog());
+      if (!card && !freshIndex) card = findArticle(article, await refreshCatalog(favoriteMessage));
+      if (!card) {
+        favoriteInput.setAttribute("aria-invalid", "true");
+        throw new Error(`Артикул «${article}» не найден в каталоге этого магазина.`);
+      }
+      if (favorites.includes(card.nmID)) {
+        favoriteMessage("Этот артикул уже в избранном.");
+        return;
+      }
+      if (favorites.length >= W.MAX_RECOMMENDATIONS) {
+        throw new Error(`В избранное можно добавить до ${W.MAX_RECOMMENDATIONS} товаров.`);
+      }
+      const next = [...favorites, card.nmID];
+      favoriteMessage("Сохраняю избранное…");
+      await schedule.saveFavorites(next, favorites);
+      favoriteInput.value = "";
+      setFavorites(next);
+      favoriteMessage("Добавлено в избранное.");
+    }).then(() => favoriteInput.focus());
+  };
+
+  favoriteItems.onclick = event => {
+    const button = event.target.closest("[data-favorite-remove]");
+    if (!button) return;
+    const id = Number(button.dataset.favoriteRemove);
+    run(favoriteMessage, async () => {
+      await schedule.refresh(true);
+      const next = favorites.filter(item => item !== id);
+      favoriteMessage("Сохраняю избранное…");
+      await schedule.saveFavorites(next, favorites);
+      setFavorites(next);
+      favoriteMessage("Убрано из избранного.");
+    }).then(() => favoriteInput.focus());
+  };
+
+  favoriteApply.onclick = () => {
+    const mains = selectedMains();
+    if (!mains.length || !favorites.length) return;
+    run(favoriteMessage, async () => {
+      await schedule.refresh(true);
+      if (!favorites.length) return;
+      clearPreview();
+      previewOpener = favoriteApply;
+      favoriteMessage("Читаю текущие рекомендации из WB…");
+      const before = await W.fetchRecommendationLists(shop().token, mains.map(card => card.nmID), { progress: favoriteMessage });
+      const plan = planFavoriteApplication(mains, before, favorites);
+      showPreview({ plan, favoritesOnly: true }, favoriteMessage);
+    });
+  };
+
   function chooseReplacementFile(mains, button) {
     if (isBusy() || !mains.length) return;
     fileTargets = mains;
@@ -419,13 +542,14 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
     fileTargets = [];
     if (!file || !mains.length) return;
     run(progress, async () => {
+      await schedule.refresh(true);
       clearPreview();
       batchMessage();
       progress("Читаю рекомендации из Excel…");
       const cards = await importArticles(file, progress);
       progress("Читаю текущие рекомендации из WB…");
       const before = await W.fetchRecommendationLists(shop().token, mains.map(card => card.nmID), { progress });
-      const plan = planReplacement(mains, cards.map(card => card.nmID), before);
+      const plan = planReplacement(mains, cards.map(card => card.nmID), before, favorites);
       showPreview({ plan, excelCards: cards, file: file.name }, progress);
     });
   };
@@ -440,11 +564,14 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
   function prepareAutomaticPreview(mains, opener, progress) {
     if (!mains.length) return;
     run(progress, async () => {
+      await schedule.refresh(true);
       previewOpener = opener;
       clearPreview();
       batchMessage();
       const store = shop();
-      const picked = await loadAutomaticRecommendations(store.token, mains, { period: orderSelection(store), source: source() }, { progress });
+      const picked = await loadAutomaticRecommendations(store.token, mains, {
+        period: orderSelection(store), source: source(), favorites,
+      }, { progress });
       freshIndex = picked.input.catalog;
       const review = await planAutomaticReview(store.token, picked, { progress });
       showPreview({ ...review, automatic: picked.input, periodLabel: orderDatesLabel(picked.input.orders) }, progress);
@@ -460,10 +587,13 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
 
   previewApply.onclick = () => {
     if (previewApply.disabled || !batch || batch.results || isBusy()) return;
+    const reviewed = batch;
     const plan = selectedPlan();
     const replacesOpenCard = current && plan.some(row => row.main.nmID === current.main.nmID);
     if (replacesOpenCard && pendingEdit() && !confirm("Заменить рекомендации и сбросить несохранённые правки открытой карточки?")) return;
     run(previewMessage, async () => {
+      await schedule.refresh(true);
+      if (batch !== reviewed) return;
       if (batch.automatic) {
         const updated = await recheckAutomaticReview(shop().token, batch.automatic, batch.plan, { progress: previewMessage });
         if (updated) {
@@ -480,6 +610,10 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
       if (result.changedOnWB) {
         const byMain = new Map(result.plan.map(row => [row.main.nmID, row]));
         batch.plan = batch.plan.map(row => byMain.get(row.main.nmID) || row);
+        if (batch.favoritesOnly) {
+          const before = new Map(batch.plan.map(row => [row.main.nmID, row.base]));
+          batch.plan = planFavoriteApplication(batch.plan.map(row => row.main), before, favorites);
+        }
         previewMessage("Списки в WB изменились. Проверьте обновлённый план перед заменой.");
         renderPreview();
         return;
@@ -509,7 +643,7 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
     const replaceWhole = event.submitter === replace;
     run(editMessage, async () => {
       const { main, base, draft } = current;
-      const start = replaceWhole ? [] : draft;
+      const start = replaceWhole ? withFavorites(main.nmID, [], favorites) : draftWithFavorites();
       let review = checkAdditions(text.value, main.nmID, start, catalog());
       if (review.missing && !freshIndex) {
         review = checkAdditions(text.value, main.nmID, start, await refreshCatalog(editMessage));
@@ -537,8 +671,14 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
     const button = event.target.closest("[data-recommendation]");
     if (!button || isBusy()) return;
     const id = Number(button.dataset.recommendation);
-    const selected = new Set(current.draft);
-    if (!selected.delete(id)) selected.add(id);
+    const selected = new Set(draftWithFavorites());
+    if (!selected.delete(id)) {
+      if (favorites.some(item => item !== current.main.nmID) && selected.size >= W.MAX_RECOMMENDATIONS) {
+        editMessage("Уберите одну из обычных рекомендаций, чтобы освободить место.", true);
+        return;
+      }
+      selected.add(id);
+    }
     current.draft = editorItems().filter(item => selected.has(item));
     editMessage();
     render();
@@ -548,9 +688,11 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
   apply.onclick = () => {
     if (apply.disabled) return;
     run(editMessage, async () => {
+      await schedule.refresh(true);
+      if (apply.disabled) return;
       editMessage("Сверяю список с WB и применяю изменения…");
       const { main, base, draft, replaceWhole } = current;
-      const result = await saveRecommendations(shop().token, main.nmID, base, draft, { replaceWhole, progress: editMessage });
+      const result = await saveRecommendations(shop().token, main.nmID, base, draft, { replaceWhole, favorites, progress: editMessage });
       current.base = result.actual ?? base;
       current.draft = result.draft;
       if (result.changedOnWB) {
@@ -569,6 +711,11 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
   };
 
   mainInput.oninput = () => { lookupMessage(); sync(); };
+  favoriteInput.oninput = () => {
+    favoriteInput.removeAttribute("aria-invalid");
+    favoriteMessage();
+    sync();
+  };
   text.oninput = () => {
     text.removeAttribute("aria-invalid");
     editMessage();
@@ -584,15 +731,18 @@ export function createRecommendations({ shop, cache, isBusy, setBusy, esc, workL
       selected.clear();
       fileTargets = [];
       previewOpener = null;
+      favorites = shop() ? favoritesList() || [] : [];
       if (shop()) for (const card of workList() || []) working.set(card.nmID, card);
       schedule.reset();
       clearPreview();
       renderWorking();
-      mainInput.value = text.value = "";
+      mainInput.value = text.value = favoriteInput.value = "";
       text.removeAttribute("aria-invalid");
+      favoriteInput.removeAttribute("aria-invalid");
       lookupMessage();
       editMessage();
       batchMessage();
+      favoriteMessage();
       message("recommendationStockMessage");
       render();
     },

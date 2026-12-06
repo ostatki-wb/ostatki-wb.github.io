@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
 import { index } from "../js/cards.js";
 import { parseArticleColumn } from "../js/excel.js";
-import { pickRecommendations, planReplacement, saveRecommendationBatch } from "../js/recommendation-batch.js";
+import { pickRecommendations, planFavoriteApplication, planReplacement, saveRecommendationBatch } from "../js/recommendation-batch.js";
 import { checkAdditions, saveRecommendations } from "../js/recommendations.js";
 import { rankRecommendationCandidates } from "../js/report.js";
 import { CONTENT, ANALYTICS, fetchRecommendationLists, fetchRecommendations, fetchStocks } from "../js/wb.js";
@@ -75,6 +75,34 @@ test("Excel: импорт артикулов из именованной кол�
   await assert.rejects(parseArticleColumn(await wb.xlsx.writeBuffer(), ExcelJS), /ячейке B6/);
 });
 
+test("Избранное: Excel и применение к выбранным ставят избранные первыми и ограничивают список до 20", () => {
+  const mains = [{ nmID: 101 }, { nmID: 102 }];
+  const ordinary = Array.from({ length: 19 }, (_, i) => 201 + i);
+  const before = new Map([[101, ordinary], [102, [302, 301, 302]]]);
+  const favorites = [101, 302, 302, 201];
+
+  const excel = planReplacement(mains, [302, ...ordinary], before, favorites);
+  assert.deepEqual(excel[0].draft, [302, ...ordinary]);
+  assert.deepEqual(excel[1].draft, [101, 302, ...ordinary.slice(0, 18)]);
+  const applied = planFavoriteApplication(mains, before, favorites);
+  assert.deepEqual(applied.map(row => row.draft), [[302, ...ordinary], [101, 302, 201, 301]]);
+  assert.deepEqual(applied[0].base, ordinary);
+});
+
+test("Избранное: автоподбор использует избранное без остатков, убирает повторы и сохраняет места для остальных", () => {
+  const main = { nmID: 101, imtID: 1 };
+  const favorite = { nmID: 201, imtID: 2 };
+  const replacement = { nmID: 202, imtID: 2 };
+  const ordinary = { nmID: 203, imtID: 3 };
+  const cards = [main, favorite, replacement, ordinary];
+  const catalog = new Map(cards.map(card => [card.nmID, card]));
+  const ranked = rankRecommendationCandidates(cards, { 202: 4, 203: 3 }, { days: 7, counts: { 202: 10, 203: 3 } });
+  assert.deepEqual(pickRecommendations([main], catalog, ranked, [101, 201, 201]).drafts[0].draft, [201, 203]);
+  const favoritesOnly = pickRecommendations([main], catalog, [], [201]);
+  assert.deepEqual(favoritesOnly.drafts[0].draft, [201]);
+  assert.deepEqual(favoritesOnly.empty, []);
+});
+
 test("Excel: пустой файл не создаёт план очистки рекомендаций", async () => {
   const wb = new ExcelJS.Workbook();
   wb.addWorksheet("Товары").addRow(["Артикул"]);
@@ -119,6 +147,19 @@ test("WB: при изменении списка в кабинете снача�
   const result = await saveRecommendations("test", 101, [102, 103], [102, 105], wb);
   assert.deepEqual(result, { actual: [102, 103, 104], draft: [102, 104, 105], changedOnWB: true });
   assert.equal(wb.calls.length, 1);
+});
+
+test("WB: ручная запись оставляет избранные при сверке, исключает основной товар и соблюдает лимит", async () => {
+  const existing = Array.from({ length: 20 }, (_, i) => 200 + i);
+  const expected = [300, ...existing.slice(0, 19)];
+  const wb = mockWB(list(existing), list(existing), { isError: false }, list(expected));
+  const favorites = [101, 300];
+  const pending = await saveRecommendations("test", 101, [], [], { ...wb, favorites });
+  assert.deepEqual(pending, { actual: existing, draft: expected, changedOnWB: true });
+  const saved = await saveRecommendations("test", 101, pending.actual, pending.draft, { ...wb, favorites });
+  assert.equal(saved.confirmed, true);
+  const [, body] = wb.calls.find(([url]) => url.endsWith("/set"));
+  assert.deepEqual(body.recList[0].recommendations.map(item => item.recomNm), expected);
 });
 
 test("WB: ручная замена сохраняет новый список и его порядок после изменения в кабинете", async () => {

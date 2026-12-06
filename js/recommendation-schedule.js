@@ -24,7 +24,7 @@ function runSummary(run, clear = false) {
   ].filter(Boolean).join(" · ") + ".";
 }
 
-export function createRecommendationSchedule({ shop, isBusy, selectedMains, orderSelection, orderDatesLabel, label }) {
+export function createRecommendationSchedule({ shop, isBusy, selectedMains, orderSelection, orderDatesLabel, label, favoriteIds, onFavorites }) {
   const el = id => document.getElementById(id);
   const section = el("recommendationSchedule");
   const form = el("recommendationScheduleForm");
@@ -81,9 +81,10 @@ export function createRecommendationSchedule({ shop, isBusy, selectedMains, orde
 
   async function call(id, method = "GET", data, action = "") {
     const version = ++generation;
+    const editingFavorites = action === "/favorites";
     if (method !== "GET") {
       sending = true;
-      message = method === "POST" ? "Проверяю остатки перед очисткой…" : "";
+      if (!editingFavorites) message = method === "POST" ? "Проверяю остатки перед очисткой…" : "";
       render();
     }
     try {
@@ -94,7 +95,7 @@ export function createRecommendationSchedule({ shop, isBusy, selectedMains, orde
         signal: AbortSignal.timeout(method === "POST" ? 300_000 : 60_000),
       });
       if (version !== generation) return;
-      if (method === "GET" && response.status === 404) {
+      if ((method === "GET" || editingFavorites) && response.status === 404) {
         availability = "static";
         return;
       }
@@ -104,12 +105,14 @@ export function createRecommendationSchedule({ shop, isBusy, selectedMains, orde
       const firstRead = availability !== "ready";
       availability = "ready";
       schedule = result.schedule;
-      if (schedule && (firstRead || method === "PUT")) hours.value = schedule.hours;
-      if (method === "PUT") message = "Расписание сохранено.";
+      if (schedule && (firstRead || (method === "PUT" && !editingFavorites))) hours.value = schedule.hours;
+      if (Array.isArray(result.favorites) && !editingFavorites) onFavorites(result.favorites);
+      if (method === "PUT" && !editingFavorites) message = "Расписание сохранено.";
       if (method === "DELETE") message = "Расписание выключено.";
       if (method === "POST") message = "";
     } catch (error) {
       if (version !== generation) return;
+      if (editingFavorites) throw error;
       if (method === "GET") availability = "error";
       else message = error.name === "TimeoutError" ? "Сервер ещё обрабатывает запрос. Состояние обновится автоматически." : error.message;
     } finally {
@@ -120,8 +123,9 @@ export function createRecommendationSchedule({ shop, isBusy, selectedMains, orde
     }
   }
 
-  async function refresh() {
-    if (!active() || sending || reading || availability === "static") return;
+  async function refresh(force = false) {
+    if (!active() || (!force && isBusy()) || sending || availability === "static") return;
+    if (reading) return reading;
     const id = seller();
     if (!id) {
       availability = "unsupported";
@@ -140,7 +144,7 @@ export function createRecommendationSchedule({ shop, isBusy, selectedMains, orde
     const current = shop();
     call(seller(), "PUT", {
       ids: selectedMains().map(card => card.nmID), hours: Number(hours.value),
-      source: current.source || "all", period: orderSelection(current), token: current.token,
+      source: current.source || "all", period: orderSelection(current), token: current.token, favorites: favoriteIds(),
     });
   };
   disable.onclick = () => call(seller(), "DELETE");
@@ -149,11 +153,22 @@ export function createRecommendationSchedule({ shop, isBusy, selectedMains, orde
     if (!confirm("Очистить блок «Продавец рекомендует» у перечисленных карточек, если после повторной проверки подбор останется пустым?")) return;
     call(seller(), "POST", { ids: schedule.pending, run: schedule.lastRun.startedAt }, "/clear");
   };
-  setInterval(refresh, 15_000);
-  document.addEventListener("visibilitychange", refresh);
+  setInterval(() => refresh(), 15_000);
+  document.addEventListener("visibilitychange", () => refresh());
 
   return {
     refresh, render,
+    async saveFavorites(ids, expected) {
+      const id = seller();
+      if (!id || availability === "static") return;
+      if (sending) throw new Error("Для этого магазина уже выполняется операция. Повторите после её завершения.");
+      try {
+        await call(id, "PUT", { ids, expected }, "/favorites");
+      } catch (error) {
+        await refresh(true);
+        throw error;
+      }
+    },
     reset() {
       generation++;
       schedule = null;
@@ -163,7 +178,7 @@ export function createRecommendationSchedule({ shop, isBusy, selectedMains, orde
       message = "";
       hours.value = "24";
       render();
-      refresh();
+      refresh(true);
     },
   };
 }

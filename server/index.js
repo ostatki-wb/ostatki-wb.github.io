@@ -8,7 +8,7 @@ import { openRecommendationScheduler, ScheduleError } from "./recommendation-sch
 
 const types = { html: "text/html", css: "text/css", js: "text/javascript" };
 const assets = /^\/(?:index\.html|css\/style\.css|js\/[a-z-]+\.js|vendor\/exceljs\.min\.js)$/;
-const api = /^\/api\/recommendation-schedules\/([\da-f-]+)(\/clear)?$/;
+const api = /^\/api\/recommendation-schedules\/([\da-f-]+)(?:\/(clear|favorites))?$/;
 const digest = value => createHash("sha256").update(value).digest();
 const isLocalHttp = url => url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname);
 
@@ -57,14 +57,15 @@ export function createScheduleServer({ scheduler, password, origin, log = consol
       const { pathname } = new URL(req.url, origin);
       const match = pathname.match(api);
       if (scheduler && match && SELLER_ID.test(match[1])) {
-        const [, seller, clear] = match;
-        if (req.method === "GET" && !clear) return json(res, 200, scheduler.view(seller));
+        const [, seller, action] = match;
+        if (req.method === "GET" && !action) return json(res, 200, scheduler.view(seller));
         if (req.headers.origin !== origin || req.headers["sec-fetch-site"] === "cross-site") {
           throw new ScheduleError(403, "Откройте настройки расписания на адресе сервера.");
         }
-        if (req.method === "PUT" && !clear) return json(res, 200, await scheduler.save(seller, await jsonBody(req)));
-        if (req.method === "DELETE" && !clear) return json(res, 200, await scheduler.disable(seller));
-        if (req.method === "POST" && clear) return json(res, 200, await scheduler.approveClear(seller, await jsonBody(req)));
+        if (req.method === "PUT" && !action) return json(res, 200, await scheduler.save(seller, await jsonBody(req)));
+        if (req.method === "DELETE" && !action) return json(res, 200, await scheduler.disable(seller));
+        if (req.method === "PUT" && action === "favorites") return json(res, 200, await scheduler.saveFavorites(seller, await jsonBody(req)));
+        if (req.method === "POST" && action === "clear") return json(res, 200, await scheduler.approveClear(seller, await jsonBody(req)));
         throw new ScheduleError(405, "Действие недоступно.");
       }
 

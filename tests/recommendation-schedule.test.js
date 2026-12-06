@@ -107,6 +107,39 @@ test("Автоподбор: «Все склады» учитывают оста�
   assert.deepEqual(wbOnly.empty.map(row => row.main.nmID), settings.ids);
 });
 
+test("Расписание: избранное сохраняется отдельно и обновляется для следующего запуска без переноса времени", async t => {
+  const { open, wb, advance } = await fixture(t);
+  let scheduler = await open();
+  const saved = await scheduler.saveFavorites(seller, { ids: [203], expected: [] });
+  assert.deepEqual(saved, { schedule: null, favorites: [203] });
+  assert.equal(wb.writes.length, 0);
+
+  scheduler = await open();
+  const enabled = await scheduler.save(seller, { ...settings, favorites: [] });
+  assert.deepEqual(enabled.favorites, [203]);
+  wb.stock = {};
+  advance(hour);
+  await scheduler.tick();
+  assert.deepEqual(wb.writes, [replacement([203])]);
+  assert.deepEqual(scheduler.view(seller).schedule.pending, []);
+
+  const nextRunAt = scheduler.view(seller).schedule.nextRunAt;
+  const updated = await scheduler.saveFavorites(seller, { ids: [202], expected: [203] });
+  assert.equal(updated.schedule.nextRunAt, nextRunAt);
+  await assert.rejects(scheduler.saveFavorites(seller, { ids: [], expected: [203] }), /уже изменилось/);
+  assert.equal(wb.writes.length, 1);
+
+  scheduler = await open();
+  advance(hour);
+  await scheduler.tick();
+  assert.deepEqual(wb.writes, [replacement([203]), replacement([202])]);
+  await scheduler.saveFavorites(seller, { ids: [], expected: [202] });
+  advance(hour);
+  await scheduler.tick();
+  assert.deepEqual(scheduler.view(seller).schedule.pending, settings.ids);
+  assert.equal(wb.writes.length, 2);
+});
+
 test("Расписание: все четыре интервала, первый запуск после интервала, отключение и статус без токена", async t => {
   const { open, wb, advance } = await fixture(t);
   const scheduler = await open();
@@ -246,9 +279,15 @@ test("HTTP: требуется пароль и свой источник зап�
   }
   assert.equal((await send(path, "GET")).status, 401);
   assert.equal((await send(path, "PUT", { authorization, origin: "https://other.example" })).status, 403);
+  const favorites = `${path}/favorites`;
+  assert.equal((await send(favorites, "PUT", { origin }, JSON.stringify({ ids: [203] }))).status, 401);
+  assert.equal((await send(favorites, "PUT", { authorization, origin, "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal((await send(favorites, "PUT", { authorization, origin }, JSON.stringify({ ids: [-1] }))).status, 400);
+  assert.equal((await send(favorites, "PUT", { authorization, origin }, JSON.stringify({ ids: [203] }))).status, 200);
   const enabled = await send(path, "PUT", { authorization, origin }, JSON.stringify(settings));
   assert.equal(enabled.status, 200);
   assert.equal(JSON.parse(enabled.data).schedule.enabled, true);
+  assert.deepEqual(JSON.parse(enabled.data).favorites, [203]);
   assert.equal(enabled.data.includes(token), false);
   assert.equal((await send("/.schedule-data/schedules.json", "GET", { authorization })).status, 404);
   assert.equal((await send("/", "GET", { authorization })).status, 200);

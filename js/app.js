@@ -66,6 +66,7 @@ async function selectShop(id) {
   $("#xlsxName").textContent = "";
   try {
     cache = id ? (await S.kvGet(S.cacheKey(id))) || null : null;
+    recommendations.render();
     renderShopSelect();
     if (shop()) fillOrderPeriodForm();
     await renderAll();
@@ -102,6 +103,7 @@ function renderShopList() {
     if (!confirm(`Удалить магазин «${s.name}» из этого браузера?\n\nБудут удалены локальный токен, загруженные данные и история откатов. Если расписание включено, выключите его в разделе «Рекомендации» перед удалением магазина.`)) return;
     await S.deleteShopData(s.id);
     delete st.ui[`recommendations:${s.id}`];
+    delete st.ui[`recommendationFavorites:${s.id}`];
     st.shops = st.shops.filter(x => x.id !== s.id);
     if (st.current === s.id) st.current = st.shops[0] ? st.shops[0].id : null;
     save();
@@ -686,6 +688,7 @@ function wire() {
 const recommendations = createRecommendations({
   shop, cache: () => cache, isBusy: () => busy, setBusy, esc, orderSelection, orderDatesLabel,
   workList: value => ui(`recommendations:${shop().id}`, value),
+  favoritesList: value => ui(`recommendationFavorites:${shop().id}`, value),
 });
 wire();
 showTab(ui("tab") || "stocks");

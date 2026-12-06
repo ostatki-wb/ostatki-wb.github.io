@@ -4,7 +4,7 @@ import { loadAutomaticRecommendations } from "../js/recommendation-auto.js";
 import { readRecommendationPlan, sameRecommendations, saveRecommendationBatch } from "../js/recommendation-batch.js";
 import { scheduleSellerId, SCHEDULE_HOURS } from "../js/recommendation-schedule-settings.js";
 import { STOCK_TYPE } from "../js/report.js";
-import { COMMON, orderPeriod, request } from "../js/wb.js";
+import { COMMON, MAX_RECOMMENDATIONS, orderPeriod, request } from "../js/wb.js";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -20,6 +20,17 @@ function cardIds(ids) {
     throw new ScheduleError(400, "Выберите основные артикулы в рабочем списке.");
   }
   return [...new Set(ids)];
+}
+
+function favoriteIds(ids) {
+  if (!Array.isArray(ids) || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+    throw new ScheduleError(400, "Проверьте артикулы в избранном.");
+  }
+  const unique = [...new Set(ids)];
+  if (unique.length > MAX_RECOMMENDATIONS) {
+    throw new ScheduleError(400, `В избранное можно добавить до ${MAX_RECOMMENDATIONS} товаров.`);
+  }
+  return unique;
 }
 
 function scheduleSettings(seller, input, now) {
@@ -120,8 +131,8 @@ export async function openRecommendationScheduler({ directory, clock = Date.now,
   function view(seller) {
     const entry = schedules.get(seller);
     if (!entry) return { schedule: null };
-    const { token, ...schedule } = entry;
-    return { schedule };
+    const { token, favorites, ...schedule } = entry;
+    return { schedule: schedule.ids ? schedule : null, favorites };
   }
 
   async function exclusive(seller, action) {
@@ -165,15 +176,30 @@ export async function openRecommendationScheduler({ directory, clock = Date.now,
     save: (seller, input) => exclusive(seller, async () => {
       const settings = scheduleSettings(seller, input, clock());
       const previous = schedules.get(seller);
+      const favorites = previous?.favorites ?? favoriteIds(input.favorites ?? []);
       if (previous?.token !== settings.token) await verifySeller(seller, settings.token, wbOptions);
       const sameFrequency = previous?.enabled && previous.hours === settings.hours;
       const sameInputs = previous?.enabled && previous.source === settings.source &&
-        JSON.stringify(previous.period) === JSON.stringify(settings.period) && sameRecommendations(previous.ids, settings.ids);
+        JSON.stringify(previous.period) === JSON.stringify(settings.period) && sameRecommendations(previous.ids, settings.ids) &&
+        sameRecommendations(previous.favorites ?? [], favorites);
       await persist(seller, {
-        ...previous, ...settings, enabled: true, running: null,
+        ...previous, ...settings, favorites, enabled: true, running: null,
         pending: sameInputs ? previous.pending : [],
         nextRunAt: sameFrequency ? previous.nextRunAt : clock() + settings.hours * HOUR,
       });
+      return view(seller);
+    }),
+    saveFavorites: (seller, input) => exclusive(seller, async () => {
+      const favorites = favoriteIds(input?.ids);
+      const entry = schedules.get(seller);
+      if (entry?.favorites && input.expected !== undefined &&
+          !sameRecommendations(entry.favorites, favoriteIds(input.expected)) &&
+          !sameRecommendations(entry.favorites, favorites)) {
+        throw new ScheduleError(409, "Избранное уже изменилось. Проверьте обновлённый список и повторите действие.");
+      }
+      if (!sameRecommendations(entry?.favorites ?? [], favorites) || !entry?.favorites) {
+        await persist(seller, { ...entry, favorites, pending: [] });
+      }
       return view(seller);
     }),
     disable: seller => exclusive(seller, async () => {

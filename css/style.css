@@ -94,7 +94,7 @@ ul.msgs.err{color:var(--err)} ul.msgs.warn{color:#8a5a00}
 .snap:first-child{border-top:0}
 .snap .grow{flex:1;min-width:200px}
 .recommendation-controls{border:0;margin:0;padding:0;min-inline-size:0}
-.recommendation-controls.row{align-items:flex-end}
+.recommendation-controls.row,.recommendation-favorite-controls{align-items:flex-end}
 .recommendation-field{display:grid;gap:6px;font-weight:600;min-width:0}
 .recommendation-field input,.recommendation-controls button{min-height:44px}
 .recommendation-field textarea{min-height:96px;color:var(--ink);font-weight:400}
@@ -110,6 +110,8 @@ ul.msgs.err{color:var(--err)} ul.msgs.warn{color:#8a5a00}
 .recommendation-work-item,.recommendation-preview-item{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:4px 8px;overflow-wrap:anywhere}
 .recommendation-work-item+.recommendation-work-item,.recommendation-preview-item+.recommendation-preview-item{border-top:1px solid var(--line)}
 .recommendation-work-item label{flex:1}
+.recommendation-favorite-item{justify-content:space-between}
+.recommendation-favorite-item>span{min-width:0;flex:1}
 .recommendation-preview-item{padding-block:8px;justify-content:space-between}
 .recommendation-preview-item details{width:100%}
 .recommendation-preview-item summary{cursor:pointer;padding-block:4px}
@@ -145,7 +147,7 @@ ul.msgs.err{color:var(--err)} ul.msgs.warn{color:#8a5a00}
 }
 @media (max-width:420px){
   nav.tabs button{padding-inline:8px}
-  .recommendation-controls.row>.recommendation-field{width:100%}
+  .recommendation-controls.row>.recommendation-field,.recommendation-favorite-controls>.recommendation-field{width:100%}
   .recommendation-item{grid-template-columns:minmax(0,1fr) auto auto;gap:6px}
 }
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}

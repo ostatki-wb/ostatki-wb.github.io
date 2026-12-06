@@ -1,9 +1,15 @@
 import * as W from "./wb.js";
+import { recommendationGroup } from "./report.js";
 
 export const sameRecommendations = (left, right) =>
   left.length === right.length && left.every((id, i) => id === right[i]);
 
-export function planReplacement(mains, recommendations, current) {
+export function withFavorites(mainId, recommendations, favorites) {
+  return [...new Set([...favorites, ...recommendations])]
+    .filter(id => id !== mainId).slice(0, W.MAX_RECOMMENDATIONS);
+}
+
+export function planReplacement(mains, recommendations, current, favorites = []) {
   const ids = [...new Set(recommendations)];
   const plan = mains.map(main => ({
     main,
@@ -13,10 +19,17 @@ export function planReplacement(mains, recommendations, current) {
   if (plan.some(row => row.draft.length > W.MAX_RECOMMENDATIONS)) {
     throw new Error(`WB разрешает до ${W.MAX_RECOMMENDATIONS} рекомендаций на товар.`);
   }
-  return plan;
+  return plan.map(row => ({ ...row, draft: withFavorites(row.main.nmID, row.draft, favorites) }));
 }
 
-export function pickRecommendations(mains, catalog, ranked) {
+export function planFavoriteApplication(mains, current, favorites) {
+  return mains.map(main => {
+    const base = current.get(main.nmID);
+    return { main, base, draft: withFavorites(main.nmID, base, favorites) };
+  });
+}
+
+export function pickRecommendations(mains, catalog, ranked, favorites = []) {
   const drafts = [];
   const empty = [];
   const skipped = [];
@@ -26,13 +39,13 @@ export function pickRecommendations(mains, catalog, ranked) {
       continue;
     }
 
-    const groups = new Set();
-    const draft = [];
+    const draft = withFavorites(main.nmID, [], favorites);
+    const groups = new Set(draft.filter(id => catalog.has(id)).map(id => recommendationGroup(catalog.get(id))));
     for (const item of ranked) {
-      if (item.nmID === main.nmID || groups.has(item.group)) continue;
+      if (draft.length === W.MAX_RECOMMENDATIONS) break;
+      if (item.nmID === main.nmID || draft.includes(item.nmID) || groups.has(item.group)) continue;
       groups.add(item.group);
       draft.push(item.nmID);
-      if (draft.length === W.MAX_RECOMMENDATIONS) break;
     }
     (draft.length ? drafts : empty).push({ main, draft });
   }

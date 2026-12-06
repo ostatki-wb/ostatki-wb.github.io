@@ -115,14 +115,16 @@ function compareRows(sortBy) {
   };
 }
 
+export const recommendationGroup = card =>
+  Number.isSafeInteger(card.imtID) && card.imtID > 0 ? `imt:${card.imtID}` : `nm:${card.nmID}`;
+
 export function rankRecommendationCandidates(cards, stocks, orders) {
   const ranked = [];
   for (const card of cards) {
     const row = stockRow(card, stocks, orders, false);
     if (!(row.qty > 0) || !Number.isFinite(row.ordersPerDay)) continue;
-    const group = Number.isSafeInteger(card.imtID) && card.imtID > 0 ? `imt:${card.imtID}` : `nm:${card.nmID}`;
     const mosaic = String(card.subjectName || "").trim().toLowerCase() === DIAMOND_MOSAIC;
-    ranked.push({ ...row, group, mosaic });
+    ranked.push({ ...row, group: recommendationGroup(card), mosaic });
   }
   const compare = compareRows("orders");
   return ranked.sort((a, b) => Number(a.mosaic) - Number(b.mosaic) || compare(a, b) || a.nmID - b.nmID);
