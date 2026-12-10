@@ -273,7 +273,7 @@ test("HTTP: требуется пароль и свой источник зап�
     const responseHeaders = {};
     return new Promise(resolve => target.emit("request", req, {
       setHeader: (name, value) => { responseHeaders[name] = value; },
-      writeHead: code => { responseHeaders.status = code; },
+      writeHead: (code, hdrs = {}) => { responseHeaders.status = code; Object.assign(responseHeaders, hdrs); },
       end: data => resolve({ status: responseHeaders.status, data: String(data), headers: responseHeaders }),
     }));
   }
@@ -293,6 +293,13 @@ test("HTTP: требуется пароль и свой источник зап�
   assert.equal((await send("/", "GET", { authorization })).status, 200);
   assert.equal((await send("/js/recommendation-schedule.js", "GET", { authorization })).status, 200);
   assert.equal((await send("/server/index.js", "GET", { authorization })).status, 404);
+  const tagRedirect = await send("/wb-tag-transfer", "GET", { authorization });
+  assert.equal(tagRedirect.status, 302);
+  assert.equal(tagRedirect.headers.Location, "/wb-tag-transfer/");
+  assert.equal((await send("/wb-tag-transfer/", "GET", { authorization })).status, 200);
+  assert.equal((await send("/wb-tag-transfer/core.js", "GET", { authorization })).status, 200);
+  assert.equal((await send("/wb-tag-transfer/core.test.js", "GET", { authorization })).status, 404);
+  assert.equal((await send("/wb-tag-transfer/", "GET")).status, 401);
 
   assert.throws(() => createScheduleServer({ scheduler, origin }), /WB_SCHEDULE_PASSWORD/);
   const localOrigin = "http://127.0.0.1:8790";

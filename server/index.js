@@ -7,7 +7,7 @@ import { SELLER_ID } from "../js/recommendation-schedule-settings.js";
 import { openRecommendationScheduler, ScheduleError } from "./recommendation-scheduler.js";
 
 const types = { html: "text/html", css: "text/css", js: "text/javascript" };
-const assets = /^\/(?:index\.html|css\/style\.css|js\/[a-z-]+\.js|vendor\/exceljs\.min\.js)$/;
+const assets = /^\/(?:index\.html|css\/style\.css|js\/[a-z-]+\.js|vendor\/exceljs\.min\.js|wb-tag-transfer\/(?:index\.html|style\.css|core\.js|app\.js))$/;
 const api = /^\/api\/recommendation-schedules\/([\da-f-]+)(?:\/(clear|favorites))?$/;
 const digest = value => createHash("sha256").update(value).digest();
 const isLocalHttp = url => url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname);
@@ -69,7 +69,13 @@ export function createScheduleServer({ scheduler, password, origin, log = consol
         throw new ScheduleError(405, "Действие недоступно.");
       }
 
-      const path = pathname === "/" ? "/index.html" : pathname;
+      if (req.method === "GET" && pathname === "/wb-tag-transfer") {
+        res.writeHead(302, { Location: "/wb-tag-transfer/" });
+        return res.end();
+      }
+      const path = pathname === "/" ? "/index.html"
+        : pathname === "/wb-tag-transfer/" ? "/wb-tag-transfer/index.html"
+        : pathname;
       if (req.method === "GET" && assets.test(path)) {
         const content = await readFile(new URL(`..${path}`, import.meta.url));
         res.writeHead(200, { "Content-Type": `${types[path.split(".").at(-1)]}; charset=utf-8` });

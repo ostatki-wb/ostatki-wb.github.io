@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Перенос ярлыков WB</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236B2CF5'/%3E%3Cpath d='M8 12.5a2 2 0 0 1 2-2h6.2l6.3 6.3a1.5 1.5 0 0 1 0 2.1l-3.6 3.6a1.5 1.5 0 0 1-2.1 0L10.5 16.2V12.5H8z' fill='%23fff' fill-opacity='.95'/%3E%3Ccircle cx='13' cy='14' r='1.5' fill='%236B2CF5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <a href="../index.html" class="btn btn-ghost back-site-link">← Остатки WB</a>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M4.5 5.5A2 2 0 0 1 6.5 3.5h5.3a2 2 0 0 1 1.41.59l7.2 7.2a2 2 0 0 1 0 2.82l-5.3 5.3a2 2 0 0 1-2.82 0l-7.2-7.2a2 2 0 0 1-.59-1.41V5.5Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+              <circle cx="9" cy="8.5" r="1.5" fill="currentColor"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>Перенос ярлыков WB</h1>
+            <p>Копирует ярлыки по точному артикулу продавца, не трогая уже размеченные карточки</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="demoPill" class="demo-pill" hidden>Демо-режим</span>
+        <button id="btnDemo" type="button" class="btn btn-secondary">Попробовать на демо</button>
+        <button id="btnGuide" type="button" class="btn btn-ghost" aria-expanded="false" aria-controls="guidePopover">Где взять токены</button>
+      </div>
+    </div>
+
+    <div id="guidePopover" class="guide-popover" hidden>
+      <div class="guide-inner">
+        <div class="guide-head">
+          <strong>Какие токены нужны в кабинете Wildberries</strong>
+          <button id="btnGuideClose" type="button" class="icon-btn" aria-label="Закрыть подсказку">✕</button>
+        </div>
+        <ol class="guide-steps">
+          <li>Откройте кабинет WB: <b>Профиль → Настройки → Доступ к API → Создать токен</b>.</li>
+          <li>Выберите тип <b>Персональный</b> (у базового токена лимит на ярлыки — всего 2 запроса в час) и категорию <b>Контент</b>.</li>
+          <li>Для <b>старого магазина</b> достаточно галочки <b>Только чтение</b>.</li>
+          <li>Для <b>нового магазина</b> оставьте права <b>Чтение и запись</b> (галочку «Только чтение» снимаем).</li>
+        </ol>
+        <p class="guide-note">Токены работают прямо из вашего браузера и отправляются только на официальные серверы Wildberries.</p>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- Блок подключения двух магазинов -->
+    <section id="bridgePanel" class="bridge-panel" aria-label="Подключение магазинов">
+      <div id="bridgeCompact" class="bridge-compact" hidden>
+        <div class="compact-stores">
+          <span class="store-pill">
+            <span class="store-pill-role">Откуда</span>
+            <strong id="summarySourceName">Старый магазин</strong>
+            <span id="summarySourceCounts" class="muted"></span>
+          </span>
+          <span class="match-arrow" aria-hidden="true">→</span>
+          <span class="store-pill">
+            <span class="store-pill-role target">Куда</span>
+            <strong id="summaryTargetName">Новый магазин</strong>
+            <span id="summaryTargetCounts" class="muted"></span>
+          </span>
+        </div>
+        <div class="compact-actions">
+          <button id="btnToggleTokens" type="button" class="btn btn-secondary btn-sm">Токены</button>
+          <button id="btnRescan" type="button" class="btn btn-ghost btn-sm">Обновить сверку</button>
+        </div>
+      </div>
+
+      <div id="bridgeExpanded">
+      <div class="bridge-grid">
+        <div class="store-bay" id="sourceBay">
+          <div class="bay-head">
+            <span class="bay-role bay-role-source">Откуда</span>
+            <span class="bay-title">Старый магазин</span>
+            <span id="sourceSellerName" class="bay-seller" hidden></span>
+          </div>
+          <div id="sourceShopPicker" class="site-shop-picker" hidden>
+            <label class="sr-only" for="sourceSiteShop">Выбрать старый магазин из «Остатки WB»</label>
+            <select id="sourceSiteShop" class="site-shop-select"></select>
+          </div>
+          <label class="sr-only" for="sourceToken">Токен старого магазина WB</label>
+          <div class="token-input-wrap">
+            <input id="sourceToken" type="password" autocomplete="off" spellcheck="false" placeholder="Вставьте API-токен «Контент» старого магазина">
+            <button type="button" class="icon-btn token-eye" data-eye="sourceToken" title="Показать или скрыть токен" aria-label="Показать токен старого магазина">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+            <button type="button" class="icon-btn token-clear" data-clear="sourceToken" title="Очистить" aria-label="Очистить токен старого магазина" hidden>✕</button>
+          </div>
+          <div id="sourceMeta" class="token-meta">Подойдёт токен категории «Контент» (можно «Только чтение»).</div>
+        </div>
+
+        <div class="bridge-connector">
+          <button id="btnSwap" type="button" class="swap-btn" title="Поменять магазины местами" aria-label="Поменять магазины местами">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 16V4m0 0L3 8m4-4 4 4M17 8v12m0 0 4-4m-4 4-4-4"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="store-bay" id="targetBay">
+          <div class="bay-head">
+            <span class="bay-role bay-role-target">Куда</span>
+            <span class="bay-title">Новый магазин</span>
+            <span id="targetSellerName" class="bay-seller" hidden></span>
+          </div>
+          <div id="targetShopPicker" class="site-shop-picker" hidden>
+            <label class="sr-only" for="targetSiteShop">Выбрать новый магазин из «Остатки WB»</label>
+            <select id="targetSiteShop" class="site-shop-select"></select>
+          </div>
+          <label class="sr-only" for="targetToken">Токен нового магазина WB</label>
+          <div class="token-input-wrap">
+            <input id="targetToken" type="password" autocomplete="off" spellcheck="false" placeholder="Вставьте API-токен «Контент» (чтение и запись)">
+            <button type="button" class="icon-btn token-eye" data-eye="targetToken" title="Показать или скрыть токен" aria-label="Показать токен нового магазина">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+            <button type="button" class="icon-btn token-clear" data-clear="targetToken" title="Очистить" aria-label="Очистить токен нового магазина" hidden>✕</button>
+          </div>
+          <div id="targetMeta" class="token-meta">Нужен персональный токен категории «Контент» с правом записи.</div>
+        </div>
+      </div>
+
+      <div id="pairAlerts" class="pair-alerts" hidden></div>
+
+      <div class="bridge-footer">
+        <label class="remember-toggle">
+          <input id="rememberTokens" type="checkbox">
+          <span>Запомнить токены в этом браузере</span>
+        </label>
+        <div class="bridge-actions">
+          <button id="btnCancelScan" type="button" class="btn btn-secondary" hidden>Отменить загрузку</button>
+          <button id="btnScan" type="button" class="btn btn-primary" disabled>Сравнить магазины</button>
+        </div>
+      </div>
+
+      <div id="scanBanner" class="scan-banner" hidden role="status">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="scanBannerText">Подключаюсь к Wildberries…</span>
+      </div>
+      </div>
+    </section>
+
+    <!-- Стартовый экран до загрузки данных -->
+    <section id="emptyState" class="empty-panel">
+      <div class="empty-grid">
+        <div class="empty-copy">
+          <h2>Сначала сверка, потом перенос</h2>
+          <p>Вставьте токены обоих кабинетов и нажмите «Сравнить магазины». Программа ничего не меняет в WB, пока вы не проверите список карточек и не нажмёте перенос.</p>
+          <div class="empty-cta-row">
+            <button id="btnEmptyDemo" type="button" class="btn btn-secondary">Загрузить демо-данные</button>
+          </div>
+        </div>
+        <ol class="how-list">
+          <li>
+            <strong>Точное совпадение артикулов</strong>
+            <span>Связывает товары 1-в-1 по артикулу продавца (например, <code>RWA105</code>). Дубли и расхождения регистра не трогает и показывает отдельно.</span>
+          </li>
+          <li>
+            <strong>Уже размеченные карточки в безопасности</strong>
+            <span>Если у товара в новом магазине уже стоит хотя бы один ярлык, карточка остаётся без изменений.</span>
+          </li>
+          <li>
+            <strong>Сверка после записи</strong>
+            <span>Недостающие ярлыки создаются с тем же цветом, проставляются карточкам и перепроверяются через WB API.</span>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Рабочая область после сверки -->
+    <div id="workspace" hidden>
+      <!-- Метрики (кликабельные переходы по вкладкам) -->
+      <section class="metrics-strip" aria-label="Показатели сверки">
+        <button type="button" class="metric-tile is-brand" data-jump-tab="ready">
+          <span class="metric-label">К переносу</span>
+          <strong id="metricReady" class="metric-value">0</strong>
+          <span id="metricReadySub" class="metric-sub">выбрано карточек</span>
+        </button>
+        <div class="metric-tile" id="metricCreateTile">
+          <span class="metric-label">Новых ярлыков</span>
+          <strong id="metricCreate" class="metric-value">0</strong>
+          <span id="metricCreateSub" class="metric-sub">в новом магазине</span>
+        </div>
+        <button type="button" class="metric-tile" data-jump-tab="already">
+          <span class="metric-label">Уже размечены</span>
+          <strong id="metricAlready" class="metric-value">0</strong>
+          <span class="metric-sub">остаются без изменений</span>
+        </button>
+        <button type="button" class="metric-tile" data-jump-tab="skipped">
+          <span class="metric-label">Пропущено</span>
+          <strong id="metricSkipped" class="metric-value">0</strong>
+          <span class="metric-sub">нет пары или без ярлыков</span>
+        </button>
+      </section>
+
+      <!-- Панель выполнения / результата переноса -->
+      <section id="executionPanel" class="exec-panel" hidden aria-live="polite">
+        <div class="exec-head">
+          <div class="exec-title-wrap">
+            <span id="execSpinner" class="spinner" hidden aria-hidden="true"></span>
+            <strong id="execTitle">Перенос ярлыков</strong>
+            <span id="execPhase" class="muted"></span>
+          </div>
+          <div class="exec-actions">
+            <button id="btnStopTransfer" type="button" class="btn btn-danger" hidden>Остановить</button>
+            <button id="btnExecRescan" type="button" class="btn btn-secondary" hidden>Обновить сверку</button>
+            <button id="btnDownloadReport" type="button" class="btn btn-secondary" hidden>Скачать отчёт JSON</button>
+            <button id="btnToggleLog" type="button" class="btn btn-ghost">Скрыть журнал</button>
+          </div>
+        </div>
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="execProgressTrack">
+          <div class="progress-fill" id="execProgressFill"></div>
+        </div>
+        <div id="execSummary" class="exec-summary" hidden></div>
+        <div id="execLog" class="exec-log"></div>
+      </section>
+
+      <!-- Интерактивные ярлыки WB -->
+      <section id="tagsFilterSection" class="tags-panel" hidden>
+        <div class="tags-panel-head">
+          <div>
+            <h2>Ярлыки для переноса</h2>
+            <p class="muted">Нажмите на ярлык, чтобы включить или исключить его (в справочнике WB — до 15 уникальных ярлыков, товаров может быть сколько угодно)</p>
+          </div>
+          <div class="tags-panel-actions">
+            <button id="btnTagsAll" type="button" class="btn btn-ghost">Все ярлыки</button>
+            <button id="btnTagsExisting" type="button" class="btn btn-ghost">Только существующие</button>
+            <button id="btnTagsNone" type="button" class="btn btn-ghost">Снять все</button>
+          </div>
+        </div>
+        <div id="tagLimitAlert" class="inline-alert inline-alert-err" hidden></div>
+        <div id="tagPills" class="tag-pills"></div>
+      </section>
+
+      <!-- Таблица с вкладками -->
+      <section class="table-panel">
+        <div class="table-toolbar">
+          <nav class="seg-tabs" role="tablist" aria-label="Группы карточек">
+            <button type="button" role="tab" class="seg-tab is-active" data-tab="ready" aria-selected="true">
+              К переносу <span id="tabCountReady" class="tab-count">0</span>
+            </button>
+            <button type="button" role="tab" class="seg-tab" data-tab="already" aria-selected="false">
+              Уже размечены <span id="tabCountAlready" class="tab-count">0</span>
+            </button>
+            <button type="button" role="tab" class="seg-tab" data-tab="skipped" aria-selected="false">
+              Пропущены <span id="tabCountSkipped" class="tab-count">0</span>
+            </button>
+            <button type="button" role="tab" class="seg-tab" data-tab="sourceOnly" aria-selected="false" id="tabBtnSourceOnly" hidden>
+              Только в старом <span id="tabCountSourceOnly" class="tab-count">0</span>
+            </button>
+          </nav>
+
+          <div class="toolbar-right">
+            <div class="search-wrap">
+              <svg class="search-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="searchInput" type="search" placeholder="Поиск: RWA105, название, ярлык…" autocomplete="off">
+            </div>
+            <button id="btnCopyCodes" type="button" class="btn btn-secondary" hidden>Скопировать артикулы</button>
+          </div>
+        </div>
+
+        <div id="selectionBar" class="selection-bar" hidden>
+          <label class="select-all-label">
+            <input id="checkVisible" type="checkbox">
+            <span>Выбрать все показанные</span>
+          </label>
+          <span id="selectionInfo" class="muted"></span>
+          <div class="selection-bar-right">
+            <button id="btnSelectAllReady" type="button" class="btn btn-ghost">Отметить все</button>
+            <button id="btnClearReady" type="button" class="btn btn-ghost">Снять отметки</button>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead id="tableHead"></thead>
+            <tbody id="tableBody"></tbody>
+          </table>
+          <div id="tableEmpty" class="table-empty" hidden></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Липкая нижняя панель запуска переноса -->
+  <div id="actionDock" class="action-dock" hidden>
+    <div class="action-dock-inner">
+      <div class="dock-summary">
+        <strong id="dockHeadline">Готово к переносу</strong>
+        <span id="dockDetail" class="muted"></span>
+      </div>
+      <div class="dock-actions">
+        <button id="btnStartTransfer" type="button" class="btn btn-primary btn-lg">Перенести ярлыки</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно подтверждения перед записью в реальный WB -->
+  <div id="confirmModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal-dialog">
+      <h2 id="confirmTitle">Подтвердить перенос ярлыков в WB</h2>
+      <p id="confirmIntro" class="modal-text"></p>
+      <div id="confirmNewTagsBox" class="modal-box" hidden>
+        <div class="modal-box-title">Будут созданы новые ярлыки в новом магазине</div>
+        <div id="confirmNewTags" class="tag-pills compact"></div>
+      </div>
+      <ul class="modal-guarantees">
+        <li>Перед записью программа ещё раз проверит новый магазин — если на карточке уже появился ярлык, она будет пропущена.</li>
+        <li>В любой момент запись можно остановить кнопкой «Остановить».</li>
+        <li>После завершения программа сверит результат в WB API.</li>
+      </ul>
+      <div class="modal-actions">
+        <button id="btnConfirmCancel" type="button" class="btn btn-ghost">Отмена</button>
+        <button id="btnConfirmGo" type="button" class="btn btn-primary">Начать перенос</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Уведомления -->
+  <div id="toastRegion" class="toast-region" aria-live="polite"></div>
+
+  <script src="./core.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
